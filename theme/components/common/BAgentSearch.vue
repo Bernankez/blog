@@ -1,20 +1,20 @@
 <script setup lang="ts">
 import { useClipboard, useLocalStorage } from "@vueuse/core";
 import { useData } from "vitepress";
-import { nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import BAgentDeletePopover from "./BAgentDeletePopover.vue";
 import BButton from "./BButton.vue";
 import BCow from "./BCow.vue";
 
-const props = defineProps<{ initialQuestion: string; questionPool: string[] }>();
+const props = defineProps<{ questionPool: string[] }>();
 const emit = defineEmits<{ back: []; close: [] }>();
 const { isDark } = useData();
 interface Message { role: "user" | "assistant"; text: string; notice?: string; stopped?: boolean }
 interface Session { id: string; messages: Message[]; title?: string; updated?: number }
-const history = useLocalStorage<Session[]>("blog:ai-history:v1", []);
+const history = useLocalStorage<Session[]>("blog:ai-history:v1", [], { flush: "sync" });
 const activeId = ref("");
 const historyOpen = ref(false);
-const draft = ref(props.initialQuestion);
+const draft = ref("");
 const panel = ref<HTMLElement>();
 const historyButton = ref<HTMLButtonElement>();
 const input = ref<HTMLInputElement>();
@@ -36,7 +36,6 @@ const agentId = "8e7de6ff-4801-429f-bb2f-6164d926ad1f";
 
 onMounted(() => {
   input.value?.focus();
-  void send();
   void Promise.all([import("markstream-vue"), import("markstream-vue/index.css")])
     .then(([renderer]) => { MarkdownRender.value = renderer.default; })
     .catch(() => { /* Plain text stays readable if the renderer fails to load. */ });
@@ -45,8 +44,6 @@ onBeforeUnmount(() => {
   request.value?.abort();
   request.value = undefined;
 });
-onActivated(() => input.value?.focus());
-onDeactivated(() => closeConfirmation());
 
 function back() {
   if (confirmTarget.value !== undefined) {
@@ -61,11 +58,13 @@ function back() {
     return;
   }
   else {
-    emit("back");
+    emit("close");
     return;
   }
   nextTick(() => input.value?.focus());
 }
+
+defineExpose({ back });
 
 const suggestions = shallowRef<string[]>([]);
 function pickSuggestions() {
@@ -82,7 +81,10 @@ function pickSuggestions() {
 watch(() => props.questionPool, pickSuggestions, { immediate: true });
 
 function openSession(session?: Session) {
-  if (!session && !historyOpen.value && !messages.value.length) {
+  if (session && session.id === activeId.value) {
+    closeConfirmation();
+    historyOpen.value = false;
+    nextTick(() => input.value?.focus());
     return;
   }
   request.value?.abort();
@@ -236,12 +238,12 @@ function updateConfirmation(target: number | string, open: boolean) {
 }
 
 function deleteSession(id: string) {
-  history.value = history.value.filter(s => s.id !== id);
   closeConfirmation();
   if (activeId.value === id) {
     openSession();
     historyOpen.value = true;
   }
+  history.value = history.value.filter(s => s.id !== id);
   nextTick(() => historyButton.value?.focus({ preventScroll: true }));
 }
 
@@ -320,6 +322,14 @@ async function send(editIndex = -1, retryLast = false) {
   }
   const scroll = () => nextTick(() => log.value?.scrollTo(0, log.value.scrollHeight));
   scroll();
+  // Save the partial answer before a mode/session change replaces these messages.
+  controller.signal.addEventListener("abort", () => {
+    if (!replaced) {
+      messages.value.push({ role: "assistant", text: partial.value || previousReply?.text || "", notice: "已停止回答", stopped: true });
+      saveSession();
+      scroll();
+    }
+  }, { once: true });
   try {
     const response = await fetch(`https://${appId}.algolia.net/agent-studio/1/agents/${agentId}/completions?compatibilityMode=ai-sdk-5&stream=true`, {
       method: "POST",
@@ -394,7 +404,7 @@ async function send(editIndex = -1, retryLast = false) {
       editing.value = editIndex;
       editError.value = notice;
     }
-    else {
+    else if (!stopped) {
       messages.value.push({ role: "assistant", text: partial.value || previousReply?.text || "", notice, stopped });
       saveSession();
       scroll();
@@ -412,25 +422,19 @@ async function send(editIndex = -1, retryLast = false) {
 </script>
 
 <template>
-  <section ref="panel" class="agent-panel" @keydown.esc.stop.prevent="back">
+  <section ref="panel" class="agent-panel">
     <div id="message-popovers"></div>
-    <header class="flex items-center gap-2">
-      <button type="button" class="tool" :title="historyOpen ? '返回问答' : '返回搜索'" @click="historyOpen ? back() : emit('back')">
-        <span class="i-lucide-arrow-left"></span>{{ historyOpen ? '返回问答' : '返回搜索' }}
+    <Teleport to="#agent-header-actions">
+      <button ref="historyButton" type="button" title="历史会话" aria-label="历史会话" :aria-pressed="historyOpen" @click="closeConfirmation(); historyOpen = !historyOpen">
+        <span class="i-lucide-clock"></span>
       </button>
-      <button ref="historyButton" type="button" class="tool ml-auto" title="历史会话" aria-label="历史会话" :aria-pressed="historyOpen" @click="closeConfirmation(); historyOpen = !historyOpen">
-        <span class="i-lucide-history"></span>
+      <button type="button" aria-label="新建会话" title="新建会话" @click="openSession()">
+        <span class="i-lucide-plus"></span>
       </button>
-      <button type="button" class="tool" aria-label="新建会话" title="新建会话" @click="openSession()">
-        <span class="i-lucide-square-pen"></span>
-      </button>
-      <button type="button" class="tool" aria-label="关闭弹窗" title="关闭弹窗" @click="emit('close')">
-        <span class="i-lucide-x"></span>
-      </button>
-    </header>
+    </Teleport>
     <div v-if="historyOpen" class="history" role="region" aria-label="历史会话">
-      <p v-if="!history.length" class="empty-history">
-        <span class="i-lucide-history"></span>暂无历史会话
+      <p v-if="!history.length" class="modal-empty empty-history">
+        <span class="i-lucide-clock" aria-hidden="true"></span>暂无历史会话
       </p>
       <section v-for="[day, sessions] in historyByDay()" :key="day" class="history-day" :aria-label="day">
         <h3>{{ day }}</h3>
@@ -517,7 +521,7 @@ async function send(editIndex = -1, retryLast = false) {
       </p>
       <div class="composer-area">
         <form class="composer" @submit.prevent="send()">
-          <input ref="input" v-model="draft" aria-label="向博客提问" :placeholder="messages.length ? '继续追问…' : '输入你的问题…'" :readonly="!!request || editing >= 0" maxlength="1000" />
+          <input ref="input" v-model="draft" aria-label="向博客提问" :placeholder="messages.length ? '继续追问…' : '输入你的问题…'" :readonly="!!request || editing >= 0" maxlength="1000" @keydown.tab.exact.prevent="emit('back')" />
           <button v-if="request" type="button" class="send" aria-label="停止回答" title="停止回答" @click="request.abort()">
             <span class="i-lucide-square fill-current"></span>
           </button>
@@ -536,17 +540,13 @@ async function send(editIndex = -1, retryLast = false) {
   flex-direction: column;
   min-height: 0;
   height: min(520px, 75dvh);
+  padding-top: calc(var(--modal-header-row) + 11px);
   color: hsl(var(--foreground));
 }
 .dark .agent-panel {
   --agent-user-bg: color-mix(in srgb, var(--b-local-search-bg), hsl(var(--foreground)) 24%);
   --agent-answer-bg: hsl(var(--accent));
   --agent-field-bg: hsl(var(--muted));
-}
-header {
-  margin-inline: -12px;
-  padding: 0 12px 10px;
-  border-bottom: 1px solid hsl(var(--border));
 }
 .tool,
 .send {
@@ -561,18 +561,6 @@ header {
   background: transparent;
   height: 32px;
   justify-content: center;
-}
-header .tool {
-  font-size: 16px;
-}
-header .tool span {
-  font-size: 18px;
-}
-header .tool:first-child {
-  color: hsl(var(--muted-foreground));
-}
-header .tool:hover {
-  color: hsl(var(--primary));
 }
 .message-actions {
   display: flex;
@@ -700,7 +688,6 @@ header .tool:hover {
     }
   }
 }
-header .tool:not(:first-child),
 .send {
   width: 32px;
   height: 32px;
@@ -736,12 +723,7 @@ header .tool:not(:first-child),
   scrollbar-width: thin;
 }
 .empty-history {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 18px 0;
-  color: hsl(var(--muted-foreground));
+  height: 100%;
 }
 .starters {
   flex: 1;

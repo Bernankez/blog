@@ -3,6 +3,7 @@ button {
 }
 
 .b-local-search-box {
+  --modal-header-row: 38px;
   position: fixed;
   z-index: var(--b-search-box-z-index);
   inset: 0;
@@ -25,7 +26,7 @@ button {
   gap: 16px;
   background: var(--b-local-search-bg);
   width: min(100vw - 60px, 900px);
-  height: min-content;
+  height: calc(min(520px, 75dvh) + 24px);
   max-height: min(100vh - 128px, 900px);
   border-radius: 6px;
 }
@@ -40,12 +41,84 @@ button {
   }
 }
 
+.modal-header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: var(--modal-header-row);
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* Keep the toolbar inside the chat panel's original height budget. */
+.agent-header {
+  position: absolute;
+  inset: 12px 0 auto;
+  padding: 0 12px 10px;
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+.mode-switch {
+  display: flex;
+  position: relative;
+  padding: 2px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+  background: hsl(var(--muted));
+}
+
+.mode-switch button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 12px;
+  border-radius: 4px;
+  color: hsl(var(--muted-foreground));
+  font-size: 14px;
+}
+
+.mode-switch button[aria-pressed="true"] {
+  color: hsl(var(--foreground));
+}
+
+.mode-switch .i-lucide-sparkles {
+  width: 13px;
+  height: 13px;
+}
+
+.mode-pill {
+  position: absolute;
+  inset: 2px auto 2px 0;
+  border-radius: 4px;
+  background: var(--b-local-search-bg);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mode-pill {
+    transition:
+      transform 200ms ease-out,
+      width 200ms ease-out;
+  }
+}
+
+.header-actions {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.modal-header :deep(button:focus-visible) {
+  outline: 2px solid hsl(var(--primary));
+}
+
 .search-bar {
   border: 1px solid hsl(var(--border));
   border-radius: 4px;
   display: flex;
   align-items: center;
-  padding: 0 12px;
+  gap: 6px;
+  padding: 0 8px;
   cursor: text;
   background-color: hsl(var(--pure));
   color: hsl(var(--pure-foreground));
@@ -53,17 +126,13 @@ button {
 
 @media (max-width: 767px) {
   .search-bar {
-    padding: 0 8px;
+    grid-column: 1 / -1;
+    grid-row: 2;
   }
 }
 
 .search-bar:focus-within {
   border-color: hsl(var(--primary));
-}
-
-.local-search-icon {
-  display: block;
-  font-size: 18px;
 }
 
 .navigate-icon {
@@ -72,17 +141,16 @@ button {
 }
 
 .search-icon {
-  margin: 8px;
-}
-
-@media (max-width: 767px) {
-  .search-icon {
-    display: none;
-  }
+  display: block;
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+  color: hsl(var(--muted-foreground));
 }
 
 .search-input {
-  padding: 6px 12px;
+  min-width: 0;
+  padding: 6px 2px;
   font-size: inherit;
   width: 100%;
   background-color: transparent;
@@ -90,12 +158,6 @@ button {
 
 .search-input:focus-visible {
   outline: none;
-}
-
-@media (max-width: 767px) {
-  .search-input {
-    padding: 6px 4px;
-  }
 }
 
 .search-actions {
@@ -109,23 +171,52 @@ button {
   }
 }
 
-@media (min-width: 769px) {
-  .search-actions.before {
-    display: none;
-  }
+.clear-button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  color: hsl(var(--muted-foreground));
 }
 
-.search-actions button {
-  padding: 8px;
+.clear-button > span {
+  width: 16px;
+  height: 16px;
 }
 
-.search-actions button:not([disabled]):hover,
-.toggle-layout-button.detailed-list {
+.clear-button:hover {
+  color: hsl(var(--foreground));
+}
+
+.header-actions :deep(button) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: hsl(var(--muted-foreground));
+}
+
+.header-actions :deep(button > span) {
+  width: 16px;
+  height: 16px;
+}
+
+.header-actions :deep(button > .i-lucide-plus) {
+  width: 17px;
+  height: 17px;
+}
+
+.header-actions :deep(button:hover) {
+  background: hsl(var(--muted));
+  color: hsl(var(--foreground));
+}
+
+.header-actions :deep(button[aria-pressed="true"]) {
   color: hsl(var(--primary));
-}
-
-.search-actions button.clear-button:disabled {
-  opacity: 0.37;
 }
 
 .search-keyboard-shortcuts {
@@ -161,7 +252,27 @@ button {
   box-shadow: 0 2px 2px 0 rgba(0, 0, 0, 0.1);
 }
 
+.empty-search {
+  flex: 1;
+}
+
+.shell :deep(.modal-empty) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: hsl(var(--muted-foreground));
+}
+
+.shell :deep(.modal-empty > span) {
+  width: 24px;
+  height: 24px;
+}
+
 .results {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;

@@ -4,13 +4,13 @@ import type { Ref } from "vue";
 import type { ModalTranslations } from "../../local-search";
 import type { ThemeConfig } from "../../types";
 import localSearchIndex from "@localSearchIndex";
-import { computedAsync, debouncedWatch, onKeyStroke, useEventListener, useLocalStorage, useMediaQuery, useScrollLock, useSessionStorage } from "@vueuse/core";
+import { computedAsync, debouncedWatch, onKeyStroke, useEventListener, useLocalStorage, useMediaQuery, useResizeObserver, useScrollLock, useSessionStorage } from "@vueuse/core";
 import { useFocusTrap } from "@vueuse/integrations/useFocusTrap";
 import Mark from "mark.js";
 import MiniSearch from "minisearch";
 import { dataSymbol, inBrowser, useData, useRouter } from "vitepress";
 import { tokenizeSearchText } from "vitepress/dist/client/shared.js";
-import { computed, createApp, markRaw, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, watchEffect } from "vue";
+import { computed, createApp, markRaw, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, watchEffect, watchPostEffect } from "vue";
 import { escapeRegExp, pathToFile } from "../../utils";
 import { LRUCache } from "../../utils/lru";
 import { createSearchTranslate } from "../../utils/translation";
@@ -21,6 +21,20 @@ const emit = defineEmits<{
 }>();
 
 const asking = ref(false);
+const track = ref<HTMLElement>();
+const pill = ref<{ transform: string; width: string }>();
+function measure() {
+  const button = track.value?.querySelectorAll("button")[Number(asking.value)];
+  pill.value = button ? { transform: `translateX(${button.offsetLeft}px)`, width: `${button.offsetWidth}px` } : undefined;
+}
+watchPostEffect(measure);
+useResizeObserver(track, measure);
+const agent = ref<InstanceType<typeof BAgentSearch>>();
+watch(asking, (ai) => {
+  if (!ai) {
+    nextTick(() => focusSearchInput(false));
+  }
+});
 const el = ref<HTMLElement>();
 const resultsEl = ref<HTMLElement>();
 
@@ -224,7 +238,7 @@ debouncedWatch(
     await new Promise((r) => {
       mark.value?.unmark({
         done: () => {
-          mark.value?.markRegExp(formMarkRegex(terms), { exclude: [".ask-ai-result *"], done: r });
+          mark.value?.markRegExp(formMarkRegex(terms), { done: r });
         },
       });
     });
@@ -258,9 +272,6 @@ async function fetchExcerpt(id: string) {
 /* Search input focus */
 
 const searchInput = ref<HTMLInputElement>();
-const disableReset = computed(() => {
-  return filterText.value?.length <= 0;
-});
 function focusSearchInput(select = true) {
   searchInput.value?.focus();
   if (select) {
@@ -283,8 +294,7 @@ function onSearchBarClick(event: PointerEvent) {
 const touchSearch = useMediaQuery("(pointer: coarse)");
 const selectedIndex = ref(-1);
 const disableMouseOver = ref(true);
-const offset = computed(() => Number(!!filterText.value.trim()));
-const rowCount = computed(() => offset.value + results.value.length);
+const rowCount = computed(() => results.value.length);
 
 watch([filterText, touchSearch], () => {
   selectedIndex.value = !touchSearch.value && rowCount.value ? 0 : -1;
@@ -292,7 +302,7 @@ watch([filterText, touchSearch], () => {
 }, { immediate: true });
 
 watch(rowCount, (count) => {
-  if (selectedIndex.value >= count) {
+  if (selectedIndex.value >= count || selectedIndex.value < 0) {
     selectedIndex.value = touchSearch.value || !count ? -1 : 0;
   }
 });
@@ -340,11 +350,7 @@ function submitSearch() {
     return;
   }
 
-  if (offset.value && selectedIndex.value === 0) {
-    asking.value = true;
-    return;
-  }
-  const selectedPackage = results.value[selectedIndex.value - offset.value];
+  const selectedPackage = results.value[selectedIndex.value];
   if (selectedPackage) {
     router.go(selectedPackage.id);
     emit("close");
@@ -352,7 +358,10 @@ function submitSearch() {
 }
 
 onKeyStroke("Escape", () => {
-  if (!asking.value) {
+  if (asking.value) {
+    agent.value?.back();
+  }
+  else {
     emit("close");
   }
 });
@@ -447,80 +456,86 @@ function onMouseMove(e: MouseEvent) {
       <div class="backdrop" @click="$emit('close')"></div>
 
       <div class="shell">
-        <KeepAlive :max="1">
-          <BAgentSearch v-if="asking" :key="filterText.trim()" :initial-question="filterText.trim()" :question-pool="questionPool" @back="asking = false; nextTick(() => focusSearchInput(false))" @close="emit('close')" />
-        </KeepAlive>
-        <form
-          v-show="!asking"
-          class="search-bar"
-          @pointerup="onSearchBarClick($event)"
-          @submit.prevent="submitSearch"
-        >
-          <label
-            id="localsearch-label"
-            :title="buttonText"
-            for="localsearch-input"
-          >
-            <div class="search-icon local-search-icon i-line-md-search"></div>
-            <!-- <span aria-hidden="true" class="vpi-search search-icon local-search-icon"></span> -->
-          </label>
-          <div class="search-actions before">
-            <button
-              class="back-button"
-              type="button"
-              :title="translate('modal.backButtonTitle')"
-              @click="$emit('close')"
-            >
-              <div class="local-search-icon i-line-md-chevron-left"></div>
+        <header class="modal-header" :class="{ 'agent-header': asking }">
+          <div ref="track" class="mode-switch" role="group" aria-label="搜索模式" @keydown.tab.exact.prevent="asking = !asking">
+            <span v-if="pill" class="mode-pill" :style="pill" aria-hidden="true"></span>
+            <button type="button" :aria-pressed="!asking" @click="asking = false">
+              搜索
+            </button>
+            <button type="button" :aria-pressed="asking" @click="asking = true">
+              <span class="i-lucide-sparkles" aria-hidden="true"></span>AI
             </button>
           </div>
-          <input
-            id="localsearch-input"
-            ref="searchInput"
-            v-model="filterText"
-            :aria-activedescendant="selectedIndex > -1 ? (`localsearch-item-${selectedIndex}`) : undefined"
-            aria-autocomplete="both"
-            :aria-controls="rowCount ? 'localsearch-list' : undefined"
-            role="combobox"
-            :aria-expanded="!!rowCount"
-            aria-labelledby="localsearch-label"
-            autocapitalize="off"
-            autocomplete="off"
-            autocorrect="off"
-            class="search-input"
-            :enterkeyhint="touchSearch && selectedIndex < 0 ? 'search' : 'go'"
-            maxlength="64"
-            :placeholder="buttonText"
-            spellcheck="false"
-            @focus="touchSearch && (selectedIndex = -1)"
-          />
-          <div class="search-actions">
-            <button
-              class="clear-button"
-              type="reset"
-              :disabled="disableReset"
-              :title="translate('modal.resetButtonTitle')"
-              @click="resetSearch"
+          <form
+            v-show="!asking"
+            class="search-bar"
+            @pointerup="onSearchBarClick($event)"
+            @submit.prevent="submitSearch"
+          >
+            <label
+              id="localsearch-label"
+              :title="buttonText"
+              for="localsearch-input"
             >
-              <div class="local-search-icon i-lucide-x"></div>
-            </button>
+              <div class="search-icon i-lucide-search"></div>
+            </label>
+            <input
+              id="localsearch-input"
+              ref="searchInput"
+              v-model="filterText"
+              :aria-activedescendant="selectedIndex > -1 ? (`localsearch-item-${selectedIndex}`) : undefined"
+              aria-autocomplete="both"
+              :aria-controls="rowCount ? 'localsearch-list' : undefined"
+              role="combobox"
+              :aria-expanded="!!rowCount"
+              aria-labelledby="localsearch-label"
+              autocapitalize="off"
+              autocomplete="off"
+              autocorrect="off"
+              class="search-input"
+              :enterkeyhint="touchSearch && selectedIndex < 0 ? 'search' : 'go'"
+              maxlength="64"
+              :placeholder="buttonText"
+              spellcheck="false"
+              @focus="touchSearch && (selectedIndex = -1)"
+              @keydown.tab.exact.prevent="asking = true"
+            />
+            <div v-if="filterText" class="search-actions">
+              <button
+                class="clear-button"
+                type="button"
+                :title="translate('modal.resetButtonTitle')"
+                @click="resetSearch"
+              >
+                <span class="i-lucide-delete" aria-hidden="true"></span>
+              </button>
+            </div>
+          </form>
+          <div class="search-actions header-actions">
+            <div v-if="asking" id="agent-header-actions" class="search-actions"></div>
             <button
-              v-if="!disableDetailedView"
+              v-else-if="!disableDetailedView"
               class="toggle-layout-button"
               type="button"
               :class="{ 'detailed-list': showDetailedList }"
+              :aria-pressed="showDetailedList"
               :title="translate('modal.displayDetails')"
-              @click="
-                rowCount && (showDetailedList = !showDetailedList)
-              "
+              @click="showDetailedList = !showDetailedList"
             >
-              <div class="local-search-icon i-lucide-layout-list"></div>
+              <span class="i-lucide-layout-list"></span>
+            </button>
+            <button type="button" title="关闭弹窗" aria-label="关闭弹窗" @click="emit('close')">
+              <span class="i-lucide-x"></span>
             </button>
           </div>
-        </form>
+        </header>
+        <BAgentSearch v-if="asking" ref="agent" :question-pool="questionPool" @back="asking = false" @close="emit('close')" />
 
+        <p v-if="!asking && !filterText.trim()" class="modal-empty empty-search">
+          <span class="i-lucide-search" aria-hidden="true"></span>输入关键词搜索文档
+        </p>
         <ul
-          v-show="!asking"
+          v-show="!asking && filterText.trim()"
           id="localsearch-list"
           ref="resultsEl"
           role="listbox"
@@ -528,30 +543,23 @@ function onMouseMove(e: MouseEvent) {
           class="results"
           @mousemove="onMouseMove"
         >
-          <li v-if="offset" id="localsearch-item-0" class="ask-ai-result" role="option" :aria-selected="selectedIndex === 0">
-            <button type="button" class="result w-full text-left" :class="{ selected: selectedIndex === 0 }" data-index="0" @mouseenter="!disableMouseOver && (selectedIndex = 0)" @focusin="selectedIndex = 0" @click="asking = true">
-              <div class="titles items-center">
-                <span class="i-lucide-sparkles"></span><span>问问 AI：{{ filterText.trim() }}</span>
-              </div>
-            </button>
-          </li>
           <li
             v-for="(p, index) in results"
-            :id="`localsearch-item-${index + offset}`"
+            :id="`localsearch-item-${index}`"
             :key="p.id"
-            :aria-selected="selectedIndex === index + offset"
+            :aria-selected="selectedIndex === index"
             role="option"
           >
             <a
               :href="p.id"
               class="result"
               :class="{
-                selected: selectedIndex === index + offset,
+                selected: selectedIndex === index,
               }"
               :aria-label="[...p.titles, p.title].join(' > ')"
-              :data-index="index + offset"
-              @mouseenter="!disableMouseOver && (selectedIndex = index + offset)"
-              @focusin="selectedIndex = index + offset"
+              :data-index="index"
+              @mouseenter="!disableMouseOver && (selectedIndex = index)"
+              @focusin="selectedIndex = index"
               @click="$emit('close')"
             >
               <div>
