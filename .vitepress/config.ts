@@ -42,6 +42,7 @@ export default async ({ mode }: UserConfig) => {
     srcDir: "content",
     outDir: resolve(".vitepress/dist"),
     cleanUrls: true,
+    router: { prefetchLinks: false },
     lastUpdated: true,
     ignoreDeadLinks: true,
     themeConfig: {
@@ -236,10 +237,25 @@ export default async ({ mode }: UserConfig) => {
       filename: "sw-runtime.js",
       generateSW: {
         clientsClaim: true,
-        globIgnores: ["**/sw.js", "**/node_modules/**"],
-      },
-      experimental: {
-        includeAllowlist: true,
+        globPatterns: [],
+        navigateFallback: null,
+        runtimeCaching: [
+          {
+            urlPattern: ({ sameOrigin, request }) => sameOrigin && (request.mode === "navigate" || request.headers.get("Accept") === "text/html"),
+            handler: "NetworkFirst",
+            options: { cacheName: "blog-pages", cacheableResponse: { statuses: [200] } },
+          },
+          {
+            urlPattern: ({ sameOrigin, url }) => sameOrigin && url.pathname.startsWith("/assets/"),
+            handler: "CacheFirst",
+            options: { cacheName: "blog-assets", expiration: { maxEntries: 400 } },
+          },
+          {
+            urlPattern: ({ sameOrigin, url }) => sameOrigin && /\.(?:png|jpe?g|gif|webp|svg|ico)$/i.test(url.pathname),
+            handler: "StaleWhileRevalidate",
+            options: { cacheName: "blog-images", expiration: { maxEntries: 128 } },
+          },
+        ],
       },
       manifest: {
         id: "/",
